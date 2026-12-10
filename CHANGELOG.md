@@ -11,6 +11,22 @@
 - kitty needs `force_ltr yes` in `kitty.conf` in addition to `visual` mode: it
   reverses word order inside RTL runs on its own, so it undoes any in-process
   reorder. See the README.
+- **BiDi parity with ICU.** The visual reorderer is now checked against ICU 74's
+  `ubidi_writeReordered` over a corpus of mixed Persian/Latin/digit lines (the
+  ones a user typed while reporting a broken rendering), and matches on all 29.
+  Fixed along the way:
+  - a separator only joins a number when digits sit on BOTH sides, so `10.` puts
+    the dot on the RTL side of the digits like ICU does, while `1,234.56` stays
+    intact;
+  - `-` and `+` never join a number in an RTL paragraph, so `کد 123-456` reads
+    `456-123 دک` and a phone number is no longer silently reordered;
+  - percent signs take the paragraph direction instead of the number's;
+  - Arabic-Indic digits (UBA class AN) count as RTL when a neighbouring neutral
+    is resolved, but stay left-to-right inside their own run;
+  - a Persian word embedded in an **English-first** line is reordered instead of
+    being passed through untouched (`hello سلام hello` now renders `hello مالس hello`);
+  - a neutral between an RTL run and the paragraph edge belongs to the paragraph,
+    so a closing quote no longer migrates into the run.
 - **Support Pi 1.9.** Pi's bundler changed all three bundle anchors, and because
   the patcher refuses to write when an anchor is missing, 1.2.0 silently
   patched *nothing* on 1.9 — it also fell back to the dead `pi-tui/dist` path
