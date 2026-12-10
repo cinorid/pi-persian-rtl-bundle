@@ -9,11 +9,23 @@ const { execFileSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
 const {
+  applyBundleEdit,
+  bundleEditApplied,
+  legacyHelperBlock,
   patchBundleSource,
   unpatchBundleSource,
-  legacyHelperBlock,
+  LEGACY_CALL_ORIGINAL,
+  LEGACY_UTILS_MARKER,
 } = require('../lib/patch.cjs');
-const { findTargets, isTuiChunk, BUNDLE_IDENTITY_ANCHORS, resolvePackageRoot } = require('../lib/bundle-locate.cjs');
+const { BUNDLE_EDITS } = require('../lib/bundle-anchors.cjs');
+const {
+  findTargets,
+  isTuiChunk,
+  BUNDLE_IDENTITY_ANCHORS,
+  compareVersions,
+  managedInstallRoots,
+  resolvePackageRoot,
+} = require('../lib/bundle-locate.cjs');
 const { PERSIAN_BIDI_PATCH_START } = require('../lib/bidi-source.cjs');
 
 const targets = findTargets();
@@ -75,8 +87,30 @@ test('resolvePackageRoot resolves the real Pi root when locally installed', { sk
   assert.ok(fs.existsSync(path.join(root, 'dist', 'bundle', 'chunks')));
 });
 
-test('locator finds the live runtime bundle, not just node_modules', { skip: !bundleFile && 'no runtime bundle on this machine' }, () => {
-  assert.ok(bundleFile, 'expected a runtime bundle target');
+test('managed-install discovery finds releases outside every node_modules tree', () => {
+  const roots = managedInstallRoots();
+  if (roots.length === 0)
+    return; // plain npm/global install: the generic search roots cover it
+  for (const root of roots)
+    assert.ok(fs.existsSync(path.join(root, '@earendil-works')), `${root} is not a node_modules root`);
+  // Highest release first, so targets[0] is the version Pi is most likely running.
+  const versions = roots.map((root) => path.basename(path.dirname(root)));
+  assert.deepEqual(versions, versions.slice().sort((a, b) => compareVersions(b, a)));
+});
+
+test('compareVersions orders numerically, not lexically', () => {
+  assert.equal(compareVersions('1.9.0', '1.10.0'), -1);
+  assert.equal(compareVersions('1.10.0', '1.9.0'), 1);
+  assert.equal(compareVersions('1.9.0', '1.9.0'), 0);
+  assert.equal(compareVersions('2.0.0', '1.99.99'), 1);
+});
+
+test('isTuiChunk rejects a chunk that only looks similar', () => {
+  assert.equal(isTuiChunk('applyLineResets(lines){'), false);
+  assert.equal(isTuiChunk(''), false);
+});
+
+test('locator finds the live runtime bundle, not just node_modules', { skip: !bundleFile && 'no runtime bundle on this machine' }, () => {  assert.ok(bundleFile, 'expected a runtime bundle target');
   const source = readBundle();
   for (const anchor of BUNDLE_IDENTITY_ANCHORS)
     assert.ok(source.includes(anchor), `missing anchor: ${anchor}`);
@@ -97,8 +131,8 @@ test('patch is idempotent and reversible byte-for-byte', { skip: !bundleFile && 
 
   assert.ok(patched !== original, 'patch must change the source');
   assert.ok(patched.includes(PERSIAN_BIDI_PATCH_START));
-  assert.ok(patched.includes('applyBidiTerminalOutput(line,this.terminal.columns)'));
-  assert.ok(patched.includes('piFaCaretColumn(beforeMarker,'));
+  for (const edit of BUNDLE_EDITS)
+    assert.ok(bundleEditApplied(patched, edit), `${edit.label} must be applied`);
 
   // Re-applying must be a no-op.
   assert.equal(patchBundleSource(patched), patched);
@@ -109,6 +143,42 @@ test('patch is idempotent and reversible byte-for-byte', { skip: !bundleFile && 
 
 test('patch refuses to guess when an anchor is missing', () => {
   assert.throws(() => patchBundleSource('const x = 1;'), /anchor/i);
+});
+
+// ---------------------------------------------------------------------------
+// Anchors are per-release variant lists: whichever layout the installed
+// bundle has, exactly one variant must match and it must round-trip.
+// ---------------------------------------------------------------------------
+
+test('every anchor variant patches and reverses on its own', () => {
+  for (const edit of BUNDLE_EDITS) {
+    assert.ok(edit.pairs.length > 0, `${edit.id} needs at least one pair`);
+    for (const pair of edit.pairs) {
+      const source = `var a=1;${pair.original};var b=2;`;
+      const patched = applyBundleEdit(source, edit, 'patch');
+      assert.ok(patched.includes(pair.patched), `${edit.label}: variant was not applied`);
+      assert.equal(applyBundleEdit(patched, edit, 'unpatch'), source, `${edit.label}: variant did not reverse`);
+    }
+  }
+});
+
+test('an ambiguous anchor refuses instead of picking one', () => {
+  const edit = BUNDLE_EDITS[0];
+  const duplicated = `${edit.pairs[0].original}${edit.pairs[0].original}`;
+  assert.throws(() => applyBundleEdit(duplicated, edit, 'patch'), /found 2/);
+});
+
+test('a variant list never matches two variants at once', () => {
+  // Guards the failure mode where a new release's anchor is a superset of an
+  // older one and both match the same source.
+  for (const edit of BUNDLE_EDITS) {
+    for (const left of edit.pairs) {
+      for (const right of edit.pairs) {
+        if (left === right) continue;
+        assert.ok(!left.original.includes(right.original), `${edit.label}: ${right.original} is a subset of ${left.original}`);
+      }
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -223,22 +293,31 @@ const legacyTarget = targets.legacy[0]?.file;
  * Prefers a backup left by a previous patch; otherwise falls back to the live
  * file, but only when nothing has patched it yet (a patched file is not a
  * valid "before" fixture).
+ *
+ * The result must also actually be the unbundled Pi <1.0 layout. Pi 1.9 still
+ * ships an `@earendil-works/pi-tui/dist`, but it is dead code whose `tui.js` no
+ * longer contains the call site, so it is not a fixture - it is a decoy.
  */
-function pristineLegacyFile(dir, name) {
+function pristineLegacyFile(dir, name, anchor) {
   const live = path.join(dir, name);
-  for (const suffix of ['.pi-persian-rtl.bak', '.pi-persian-rtl-bundle.bak']) {
-    const backup = live + suffix;
-    if (fs.existsSync(backup)) return backup;
+  const candidates = [
+    live + '.pi-persian-rtl.bak',
+    live + '.pi-persian-rtl-bundle.bak',
+    live,
+  ];
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) continue;
+    const source = fs.readFileSync(candidate, 'utf8');
+    if (source.includes('PI_PERSIAN_RTL_PATCH_START') || source.includes('PI_PERSIAN_RTL_BUNDLE_PATCH_START'))
+      continue;
+    if (!source.includes(anchor)) continue;
+    return candidate;
   }
-  if (!fs.existsSync(live)) return undefined;
-  const source = fs.readFileSync(live, 'utf8');
-  if (source.includes('PI_PERSIAN_RTL_PATCH_START') || source.includes('PI_PERSIAN_RTL_BUNDLE_PATCH_START'))
-    return undefined;
-  return live;
+  return undefined;
 }
 
-const legacyUtilsFixture = legacyTarget ? pristineLegacyFile(legacyTarget, 'utils.js') : undefined;
-const legacyTuiFixture = legacyTarget ? pristineLegacyFile(legacyTarget, 'tui.js') : undefined;
+const legacyUtilsFixture = legacyTarget ? pristineLegacyFile(legacyTarget, 'utils.js', LEGACY_UTILS_MARKER) : undefined;
+const legacyTuiFixture = legacyTarget ? pristineLegacyFile(legacyTarget, 'tui.js', LEGACY_CALL_ORIGINAL) : undefined;
 const haveLegacyFixtures = Boolean(legacyUtilsFixture && legacyTuiFixture);
 
 test('legacy helper block exports what the legacy import needs', () => {

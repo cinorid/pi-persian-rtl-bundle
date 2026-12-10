@@ -15,6 +15,13 @@ const BASE = {
   PI_PERSIAN_RTL_TERMINAL_BIDI: undefined,
   WT_SESSION: undefined,
   WT_PROFILE_ID: undefined,
+  // Auto-detection reads the host terminal; pin it so tests are deterministic.
+  TERM: 'xterm-256color',
+  TERM_PROGRAM: undefined,
+  KITTY_WINDOW_ID: undefined,
+  ALACRITTY_WINDOW_ID: undefined,
+  VTE_VERSION: undefined,
+  KONSOLE_VERSION: undefined,
 };
 
 function withEnv(values, fn) {
@@ -198,6 +205,50 @@ test('auto mode picks visual on Windows Terminal (no BiDi)', () => {
     const { piFaMode } = createBidiTestRuntime();
     assert.equal(piFaMode(), 'visual');
   });
+});
+
+// ---------------------------------------------------------------------------
+// Terminal capability detection. The failure mode is visible either way:
+// native on a BiDi-less terminal shows mirrored text, visual on a BiDi-capable
+// one double-reverses it. kitty is the case that bit a real user.
+// ---------------------------------------------------------------------------
+
+test('auto mode picks visual on kitty, which documents no BiDi support', () => {
+  withEnv({ PI_PERSIAN_RTL_MODE: undefined, TERM: 'xterm-kitty', KITTY_WINDOW_ID: '1' }, () => {
+    const { piFaMode, piFaTerminalSupportsBidi } = createBidiTestRuntime();
+    assert.equal(piFaTerminalSupportsBidi(), false);
+    assert.equal(piFaMode(), 'visual');
+  });
+});
+
+test('auto mode picks visual for other BiDi-less terminals', () => {
+  const terminals = [
+    { name: 'alacritty', env: { TERM: 'alacritty', ALACRITTY_WINDOW_ID: '1' } },
+    { name: 'foot', env: { TERM: 'foot-extra' } },
+    { name: 'st', env: { TERM: 'st-256color' } },
+    { name: 'wezterm', env: { TERM_PROGRAM: 'WezTerm', TERM: 'xterm-256color' } },
+    { name: 'unknown', env: { TERM: 'xterm-256color' } },
+  ];
+  for (const { name, env } of terminals) {
+    withEnv({ PI_PERSIAN_RTL_MODE: undefined, ...env }, () => {
+      assert.equal(createBidiTestRuntime().piFaMode(), 'visual', `${name} must use visual mode`);
+    });
+  }
+});
+
+test('auto mode picks native on terminals that implement BiDi', () => {
+  const terminals = [
+    { name: 'vte', env: { TERM: 'xterm-256color', VTE_VERSION: '7000' } },
+    { name: 'konsole', env: { TERM: 'xterm-256color', KONSOLE_VERSION: '230800' } },
+    { name: 'iterm2', env: { TERM: 'xterm-256color', TERM_PROGRAM: 'iTerm.app' } },
+    { name: 'apple-terminal', env: { TERM: 'xterm-256color', TERM_PROGRAM: 'Apple_Terminal' } },
+    { name: 'mlterm', env: { TERM: 'mlterm' } },
+  ];
+  for (const { name, env } of terminals) {
+    withEnv({ PI_PERSIAN_RTL_MODE: undefined, ...env }, () => {
+      assert.equal(createBidiTestRuntime().piFaMode(), 'native', `${name} must use native mode`);
+    });
+  }
 });
 
 test('auto mode picks native where the terminal implements BiDi', () => {

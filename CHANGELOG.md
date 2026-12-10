@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.3.0
+
+- **Mode auto-detection was wrong for most Linux terminals.** Anything that was
+  not Windows was assumed to implement BiDi, so kitty, Alacritty, foot, st,
+  xterm and WezTerm all got `native` — logical order inside RLI/PDI on a
+  terminal that cannot reorder it, i.e. mirrored words and disconnected Arabic
+  joining. Detection now names the implementations that exist (VTE, Konsole,
+  mlterm, iTerm2, Terminal.app) and defaults to `visual` everywhere else.
+- kitty needs `force_ltr yes` in `kitty.conf` in addition to `visual` mode: it
+  reverses word order inside RTL runs on its own, so it undoes any in-process
+  reorder. See the README.
+- **BiDi parity with ICU.** The visual reorderer is now checked against ICU 74's
+  `ubidi_writeReordered` over a corpus of mixed Persian/Latin/digit lines (the
+  ones a user typed while reporting a broken rendering), and matches on all 29.
+  Fixed along the way:
+  - a separator only joins a number when digits sit on BOTH sides, so `10.` puts
+    the dot on the RTL side of the digits like ICU does, while `1,234.56` stays
+    intact;
+  - `-` and `+` never join a number in an RTL paragraph, so `کد 123-456` reads
+    `456-123 دک` and a phone number is no longer silently reordered;
+  - percent signs take the paragraph direction instead of the number's;
+  - Arabic-Indic digits (UBA class AN) count as RTL when a neighbouring neutral
+    is resolved, but stay left-to-right inside their own run;
+  - a Persian word embedded in an **English-first** line is reordered instead of
+    being passed through untouched (`hello سلام hello` now renders `hello مالس hello`);
+  - a neutral between an RTL run and the paragraph edge belongs to the paragraph,
+    so a closing quote no longer migrates into the run.
+- **Support Pi 1.9.** Pi's bundler changed all three bundle anchors, and because
+  the patcher refuses to write when an anchor is missing, 1.2.0 silently
+  patched *nothing* on 1.9 — it also fell back to the dead `pi-tui/dist` path
+  and warned on every start. Anchor vocabulary now lives in
+  `lib/bundle-anchors.cjs` as per-call-site **variant lists**; the patcher uses
+  whichever variant the installed bundle contains and still requires exactly
+  one match.
+- Bundle anchors for 1.9:
+  - call site — `normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER,""))`
+    (1.0-1.8 passed `line` straight through);
+  - caret — 1.9 exposes `beforeMarker` and strips the marker in the return
+    expression, so the full line is `line.replaceAll(CURSOR_MARKER,"")`.
+- **Find managed installs.** Pi lives outside every `node_modules` tree, so the
+  CLI used to report `live path: NOT FOUND` on a default managed install.
+  `PI_MANAGED_INSTALL_ROOT/releases/*/node_modules` (or
+  `~/.pi/agent/install/releases/*/node_modules`) is now searched, highest
+  release first.
+
 ## 1.2.0
 
 - **Fix mirrored text selection.** Pi applies the selection highlight in
