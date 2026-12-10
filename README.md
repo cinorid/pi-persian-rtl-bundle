@@ -111,13 +111,42 @@ it.
 **Auto-detection.** With no explicit `PI_PERSIAN_RTL_MODE`, the mode is chosen
 from the terminal:
 
-* `WT_SESSION` / `WT_PROFILE_ID` set (Windows Terminal), or `process.platform === "win32"` → **`visual`**
-* everything else → **`native`**
+| Terminal | Detected by | Mode |
+|---|---|---|
+| Windows Terminal, conhost | `WT_SESSION` / `WT_PROFILE_ID` / `win32` | `visual` |
+| kitty | `KITTY_WINDOW_ID`, `TERM=*kitty*` | `visual` |
+| Alacritty | `ALACRITTY_WINDOW_ID`, `TERM_PROGRAM` | `visual` |
+| foot, st, WezTerm | `TERM` / `TERM_PROGRAM` | `visual` |
+| GNOME Terminal, Tilix, Terminator, xfce4-terminal | `VTE_VERSION` | `native` |
+| Konsole | `KONSOLE_VERSION` | `native` |
+| iTerm2, Terminal.app, mlterm | `TERM_PROGRAM`, `TERM` | `native` |
+| anything else | — | `visual` |
 
 Windows Terminal does not implement BiDi — [microsoft/terminal#538](https://github.com/microsoft/terminal/issues/538)
-has been open in the Backlog since 2019 — and neither does conhost, so on
-Windows `native` would leave text reversed. Override the probe with
-`PI_PERSIAN_RTL_TERMINAL_BIDI=true|false`, or just set the mode explicitly.
+is open since 2019 — and neither does conhost. kitty's own option docs say it
+plainly: *"kitty does not support BIDI"*. Unknown terminals are assumed to lack
+it too, because mirrored text is the worse of the two failures. Override the
+probe with `PI_PERSIAN_RTL_TERMINAL_BIDI=true|false`, or set the mode
+
+explicitly.
+
+### kitty needs `force_ltr yes`
+
+kitty does not reorder RTL text properly, but it does try: it reverses word
+order inside an RTL run. Any reordering we do in-process is then reversed
+*again* by kitty, which is why Persian comes out with mirrored, disconnected
+letters. Disable kitty's heuristic and let one side own the layout:
+
+```conf
+# ~/.config/kitty/kitty.conf
+force_ltr yes
+```
+
+With `force_ltr yes` plus the auto-detected `visual` mode, kitty renders exactly
+the cells we emit, so the reorder and the right alignment both hold. The trade-
+off is terminal-wide: other programs' Persian output is no longer word-reversed
+by kitty, so it shows in logical order unless that program reorders too.
+Alternatively keep kitty's default and run pi with `PI_PERSIAN_RTL_MODE=off`.
 
 ### Native mode
 

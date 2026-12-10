@@ -2,6 +2,15 @@
 
 ## 1.3.0
 
+- **Mode auto-detection was wrong for most Linux terminals.** Anything that was
+  not Windows was assumed to implement BiDi, so kitty, Alacritty, foot, st,
+  xterm and WezTerm all got `native` — logical order inside RLI/PDI on a
+  terminal that cannot reorder it, i.e. mirrored words and disconnected Arabic
+  joining. Detection now names the implementations that exist (VTE, Konsole,
+  mlterm, iTerm2, Terminal.app) and defaults to `visual` everywhere else.
+- kitty needs `force_ltr yes` in `kitty.conf` in addition to `visual` mode: it
+  reverses word order inside RTL runs on its own, so it undoes any in-process
+  reorder. See the README.
 - **Support Pi 1.9.** Pi's bundler changed all three bundle anchors, and because
   the patcher refuses to write when an anchor is missing, 1.2.0 silently
   patched *nothing* on 1.9 — it also fell back to the dead `pi-tui/dist` path
