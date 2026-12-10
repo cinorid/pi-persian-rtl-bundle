@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.0
+
+- **Support Pi 1.9.** Pi's bundler changed all three bundle anchors, and because
+  the patcher refuses to write when an anchor is missing, 1.2.0 silently
+  patched *nothing* on 1.9 — it also fell back to the dead `pi-tui/dist` path
+  and warned on every start. Anchor vocabulary now lives in
+  `lib/bundle-anchors.cjs` as per-call-site **variant lists**; the patcher uses
+  whichever variant the installed bundle contains and still requires exactly
+  one match.
+- Bundle anchors for 1.9:
+  - call site — `normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER,""))`
+    (1.0-1.8 passed `line` straight through);
+  - caret — 1.9 exposes `beforeMarker` and strips the marker in the return
+    expression, so the full line is `line.replaceAll(CURSOR_MARKER,"")`.
+- **Find managed installs.** Pi lives outside every `node_modules` tree, so the
+  CLI used to report `live path: NOT FOUND` on a default managed install.
+  `PI_MANAGED_INSTALL_ROOT/releases/*/node_modules` (or
+  `~/.pi/agent/install/releases/*/node_modules`) is now searched, highest
+  release first.
+
 ## 1.2.0
 
 - **Fix mirrored text selection.** Pi applies the selection highlight in

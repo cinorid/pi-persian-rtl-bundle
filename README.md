@@ -190,7 +190,8 @@ mirroring it again would break copying.
 
 | Pi version | Runtime layout | Status |
 |---|---|---|
-| 1.0+ | `dist/bundle/chunks/*.js` | primary, tested |
+| 1.9+ | `dist/bundle/chunks/*.js` | primary, tested |
+| 1.0 - 1.8 | `dist/bundle/chunks/*.js` | supported via anchor variants |
 | < 1.0 | `@earendil-works/pi-tui/dist` | best-effort, only used when no bundle is found |
 
 The legacy path is only touched when no runtime bundle exists, so it cannot
